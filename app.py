@@ -2,6 +2,7 @@ import hmac
 from contextlib import closing
 from datetime import date
 
+import psycopg
 import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
@@ -35,6 +36,15 @@ with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) 
         ["Overview", "Accounts & valuations", "Connections", "Goal projection"]
     )
     with connections:
+        dsn = config.get("supabase", {}).get("database_url", "")
+        if st.button("Test Supabase connection", disabled=not dsn):
+            try:
+                with psycopg.connect(dsn, sslmode="require", connect_timeout=8) as cloud:
+                    cloud.execute("SELECT 1").fetchone()
+            except psycopg.Error:
+                st.error("Connection failed. Check the pooler URL, encoded password, and project status.")
+            else:
+                st.success("Connected to Supabase.")
         ynab = config.get("ynab", {})
         if st.button("Find YNAB plans", disabled=not ynab.get("access_token")):
             try:
