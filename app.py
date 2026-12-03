@@ -7,6 +7,7 @@ import requests
 import streamlit as st
 from streamlit.errors import StreamlitSecretNotFoundError
 
+from views import show_history, show_model, show_snapshot, load_history
 from ledger import ProviderError, list_ynab_plans, as_of, milli, open_ledger, snapshot, sync_schwab, sync_ynab
 
 st.set_page_config(page_title="Fairfax Finance")
@@ -32,10 +33,10 @@ def dollars(amount):
 
 today = date.today()
 with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) as db:
-    dashboard, accounts, connections, goals = st.tabs(
-        ["Overview", "Accounts & valuations", "Connections", "Goal projection"]
-    )
-    with connections:
+    cash, assets, history, model = st.tabs([
+        "Net Worth Snapshot (Cash)", "Net Worth Snapshot (Assets)", "Historical Data", "Model"
+    ])
+    with st.sidebar.expander("Connections"):
         dsn = config.get("supabase", {}).get("database_url", "")
         if st.button("Test Supabase connection", disabled=not dsn):
             try:
@@ -75,7 +76,7 @@ with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) 
                     st.success(f"{provider} sync complete.")
             if not configured:
                 st.caption(f"Configure [{provider.lower()}] in Streamlit Secrets to enable sync.")
-    with accounts:
+    with st.sidebar.expander("Valuations and account coverage"):
         with st.form("valuation"):
             name = st.text_input("Manual account or asset name")
             day = st.date_input("Valuation date", max_value=today)
@@ -100,15 +101,13 @@ with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) 
                         db.executemany("UPDATE accounts SET included=? WHERE id=?",
                                        [(key in chosen, key) for key in labels])
                     st.success("Coverage saved.")
-    with dashboard:
+    current = [dict(r) for r in as_of(db, today.isoformat())]
+    if any(r["bucket"] is None for r in current):
+        st.warning("Sync YNAB once to classify existing accounts as cash or tracking assets.")
+    with cash:
+        show_snapshot("Cash", current, dsn, today)
+
         cutoff = st.date_input("Report through", max_value=today)
-        balances = [r for r in as_of(db, cutoff.isoformat()) if r["included"]]
-        if balances:
-            st.metric("Tracked net worth", dollars(sum(r["amount"] for r in balances)))
-            st.dataframe([{"Account": r["name"], "Source": r["source"], "Last valued": r["day"],
-                           "Balance": dollars(r["amount"])} for r in balances], hide_index=True)
-        else:
-            st.info("Add a valuation or sync accounts to see tracked net worth.")
         st.subheader("Month-to-date cash flow")
         rows = db.execute("""SELECT kind, category, SUM(amount) AS total FROM activity
                              WHERE day BETWEEN ? AND ? GROUP BY kind, category ORDER BY kind, category""",
@@ -126,24 +125,10 @@ with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) 
         else:
             st.caption("No categorized or uncategorized YNAB activity for this period.")
 
-    with goals:
-        st.subheader("Project a savings milestone")
-        st.caption("Choose the balances available for this goal. Contributions arrive at month end.")
-        available = {r["id"]: r for r in current if r["included"]}
-        selected = st.multiselect("Starting accounts", list(available),
-                                  format_func=lambda key: available[key]["name"])
-        starting = sum(available[key]["amount"] for key in selected) / 1000
-        st.write(f"Starting balance: {dollars(milli(starting))}")
-        contribution = st.number_input("Monthly contribution ($)", min_value=0.0, step=50.0)
-        annual = st.number_input("Assumed annual return (%)", min_value=-99.0, max_value=100.0)
-        target = st.number_input("Target balance ($)", min_value=1.0, value=10000.0)
-        rate = (1 + annual / 100) ** (1 / 12) - 1
-        balance = starting
-        for month in range(601):
-            if balance >= target:
-                st.metric("Months to goal", month)
-                break
-            balance = balance * (1 + rate) + contribution
-        else:
-            st.write("Goal falls outside the 50-year projection.")
-        st.caption("Illustrative nominal dollars with a constant return and contribution, before taxes and fees.")
+    with assets:
+        show_snapshot("Assets", current, dsn, today)
+    with history:
+        saved = load_history(dsn)
+        show_history(saved)
+    with model:
+        show_model(saved, current, db)

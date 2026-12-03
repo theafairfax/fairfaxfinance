@@ -16,6 +16,8 @@ def open_ledger(path):
         CREATE TABLE IF NOT EXISTS accounts (
             id TEXT PRIMARY KEY, name TEXT NOT NULL, source TEXT NOT NULL,
             included INTEGER NOT NULL DEFAULT 1);
+        CREATE TABLE IF NOT EXISTS ynab_classification (
+            id TEXT PRIMARY KEY, bucket TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS balances (
             account TEXT NOT NULL, day TEXT NOT NULL, amount INTEGER NOT NULL,
             PRIMARY KEY(account, day));
@@ -91,7 +93,9 @@ def sync_ynab(db, settings, day):
         for account in accounts:
             if not account.get("deleted"):
                 snapshot(db, f"ynab/{plan}/{account['id']}", account["name"], "YNAB",
-                         day, account["balance"], account["on_budget"])
+                         day, account["balance"], True)
+                db.execute("INSERT OR REPLACE INTO ynab_classification VALUES (?,?)",
+                           (f"ynab/{plan}/{account['id']}", "Cash" if account["on_budget"] else "Assets"))
 
 
 def sync_schwab(db, settings, day):
@@ -132,7 +136,9 @@ def milli(value):
 
 def as_of(db, day):
     return db.execute("""
-        SELECT a.id, a.name, a.source, a.included, b.day, b.amount FROM accounts a
+        SELECT a.id, a.name, a.source, a.included, b.day, b.amount,
+               CASE WHEN a.source='YNAB' THEN c.bucket ELSE 'Assets' END AS bucket
+        FROM accounts a LEFT JOIN ynab_classification c ON c.id=a.id
         JOIN balances b ON b.account=a.id AND b.day=(
             SELECT MAX(day) FROM balances WHERE account=a.id AND day<=?)
         ORDER BY a.name, a.source
