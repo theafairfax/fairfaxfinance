@@ -57,15 +57,29 @@ def account_table(rows):
     return frame
 
 
-def is_ynab_schwab_brokerage(row):
-    if row["source"] != "YNAB" or row["bucket"] != "Assets":
-        return False
-    name = row["name"].strip().casefold()
-    return name in {"schwab", "charles schwab"} or ("schwab" in name and "brokerage" in name)
+def edit_snapshot_accounts(scope, current, db):
+    accounts = [r for r in current if r["bucket"] == scope]
+    if not accounts:
+        return
+    with st.expander("Edit snapshot accounts"):
+        st.caption("Clear Include to omit an account from totals and future saves. Select it again to restore it.")
+        frame = pd.DataFrame([{"Include": bool(r["included"]), "Account": r["name"],
+                               "Source": r["source"], "Balance ($)": r["amount"] / 1000}
+                              for r in accounts], index=[r["id"] for r in accounts])
+        with st.form("edit_snapshot_" + scope):
+            edited = st.data_editor(frame, hide_index=True, disabled=["Account", "Source", "Balance ($)"],
+                                    num_rows="fixed")
+            if st.form_submit_button("Apply account changes"):
+                changes = [(bool(value), account_id) for account_id, value in edited["Include"].items()
+                           if value != frame.at[account_id, "Include"]]
+                with db:
+                    db.executemany("UPDATE accounts SET included=? WHERE id=?", changes)
+                st.rerun()
 
 
-def show_snapshot(scope, current, dsn, day):
-    current = [r for r in current if not is_ynab_schwab_brokerage(r)]
+def show_snapshot(scope, current, dsn, day, db=None):
+    if db is not None:
+        edit_snapshot_accounts(scope, current, db)
     rows = [r for r in current if r["included"] and r["bucket"] == scope]
     excluded = [r["name"] for r in current if not r["included"] and r["bucket"] == scope]
     if excluded:
