@@ -105,7 +105,7 @@ with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) 
     if any(r["bucket"] is None for r in current):
         st.warning("Sync YNAB once to classify existing accounts as cash or tracking assets.")
     with cash:
-        show_snapshot("Cash", current, dsn, today)
+        show_snapshot("Cash", current, dsn, today, db)
 
         cutoff = st.date_input("Report through", max_value=today)
         st.subheader("Month-to-date cash flow")
@@ -126,7 +126,7 @@ with closing(open_ledger(settings.get("database_path", "data/ledger.sqlite3"))) 
             st.caption("No categorized or uncategorized YNAB activity for this period.")
 
     with assets:
-        show_snapshot("Assets", current, dsn, today)
+        show_snapshot("Assets", current, dsn, today, db)
     with history:
         saved = load_history(dsn)
         show_history(saved)
