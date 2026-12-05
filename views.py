@@ -57,7 +57,15 @@ def account_table(rows):
     return frame
 
 
+def is_ynab_schwab_brokerage(row):
+    if row["source"] != "YNAB" or row["bucket"] != "Assets":
+        return False
+    name = row["name"].strip().casefold()
+    return name in {"schwab", "charles schwab"} or ("schwab" in name and "brokerage" in name)
+
+
 def show_snapshot(scope, current, dsn, day):
+    current = [r for r in current if not is_ynab_schwab_brokerage(r)]
     rows = [r for r in current if r["included"] and r["bucket"] == scope]
     excluded = [r["name"] for r in current if not r["included"] and r["bucket"] == scope]
     if excluded:
